@@ -143,7 +143,7 @@ public class CodeEditorScreen extends net.minecraft.client.gui.screens.Screen {
                         ftp.setFileProvider(context.getFileProvider());
                         ftp.setOnFileSelect(fileName -> {
                             context.openFile(fileName);
-                            document.setText(context.getContent());
+                            syncFromContext();
                         });
                     }
                 });
@@ -200,18 +200,16 @@ public class CodeEditorScreen extends net.minecraft.client.gui.screens.Screen {
         // Detect tab or content change from context (e.g. via terminal 'open' or explorer click)
         if (context != null) {
             int currentTabIndex = context.getActiveTabIndex();
-            String currentFile = (context.getOpenTabs() != null && currentTabIndex >= 0 && currentTabIndex < context.getOpenTabs().size()) 
+            String currentFile = (context.getOpenTabs() != null && currentTabIndex >= 0
+                    && currentTabIndex < context.getOpenTabs().size())
                 ? context.getOpenTabs().get(currentTabIndex) : null;
-            
+
             if (currentTabIndex != lastTabIndex || (currentFile != null && !currentFile.equals(lastFile))) {
-                if (lastTabIndex >= 0 && context.getOpenTabs() != null && lastTabIndex < context.getOpenTabs().size()) {
+                if (lastTabIndex >= 0 && context.getOpenTabs() != null
+                        && lastTabIndex < context.getOpenTabs().size()) {
                     context.updateContent(lastTabIndex, document.getText());
                 }
-                String content = context.getContent();
-                document.setText(content != null ? content : "");
-                lastTabIndex = currentTabIndex;
-                lastFile = currentFile;
-                lastContent = content != null ? content : "";
+                syncFromContext();
             }
 
             if (context.shouldRefreshLayout()) {
@@ -298,17 +296,13 @@ public class CodeEditorScreen extends net.minecraft.client.gui.screens.Screen {
 
     public void handleTabSwitch(int newIndex) {
         if (context == null || newIndex == lastTabIndex) return;
-        context.updateContent(document.getText());
+        // Persist the buffer into the tab it belongs to - never into the tab we are switching to.
+        int source = lastTabIndex >= 0 ? lastTabIndex : context.getActiveTabIndex();
+        context.updateContent(source, document.getText());
         context.switchTab(newIndex);
-        String newContent = context.getContent();
-        document.setText(newContent != null ? newContent : "");
-        lastTabIndex = newIndex;
-        lastContent = newContent != null ? newContent : "";
-        List<String> tabs = context.getOpenTabs();
-        lastFile = (tabs != null && newIndex >= 0 && newIndex < tabs.size()) ? tabs.get(newIndex) : null;
-        codeRenderer.clampScroll();
-        codeRenderer.ensureCursorVisible();
+        syncFromContext();
     }
+
 
     private void applyCompletion(kasperstudios.khgui.api.ICompletionProvider.CompletionItem item) {
         if (item == null) return;
@@ -606,17 +600,16 @@ public class CodeEditorScreen extends net.minecraft.client.gui.screens.Screen {
         }
     }
 
-     private void renderTabs(net.minecraft.client.gui.GuiGraphics graphics, int mouseX, int mouseY,
+    private void renderTabs(net.minecraft.client.gui.GuiGraphics graphics, int mouseX, int mouseY,
             kasperstudios.khgui.api.ITheme theme, net.minecraft.client.Minecraft mc) {
         if (context == null || context.getOpenTabs().isEmpty())
             return;
 
-        int availableWidth = layout.editorArea.w - 10 - toolbarManager.getButtons().size() * 24;
-        int tabX = layout.editorArea.x + 10 - tabScrollX;
+        int availableWidth = getTabStripWidth();
+        if (availableWidth <= 0)
+            return;
 
-        int minTabWidth = 20;
-        int maxTabWidth = 200;
-        int tabPadding = 12;
+        List<kasperstudios.khgui.core.TabBarLayout.TabRect> rects = tabRects();
 
         double scale = mc.getWindow().getGuiScale();
         int sx = (int) (layout.editorArea.x * scale);
@@ -626,67 +619,150 @@ public class CodeEditorScreen extends net.minecraft.client.gui.screens.Screen {
 
         RenderSystem.enableScissor(sx, sy, sw, sh);
 
-        for (int i = 0; i < context.getOpenTabs().size(); i++) {
-            String tabName = context.getOpenTabs().get(i);
-            boolean isActive = i == context.getActiveTabIndex();
-
-            int textWidth = mc.font.width(tabName);
-            int tabWidth = Math.max(minTabWidth, Math.min(maxTabWidth, textWidth + tabPadding + 20));
-
-            boolean isHovered = mouseX >= tabX && mouseX < tabX + tabWidth &&
-                    mouseY >= layout.editorArea.y && mouseY < layout.editorArea.y + GuiLayout.TAB_HEIGHT &&
-                    mouseX < layout.editorArea.x + availableWidth;
+        for (kasperstudios.khgui.core.TabBarLayout.TabRect rect : rects) {
+            boolean isActive = rect.index == context.getActiveTabIndex();
+            boolean isHovered = mouseX >= rect.x && mouseX < rect.right()
+                    && mouseY >= rect.y && mouseY < rect.bottom()
+                    && mouseX < layout.editorArea.x + availableWidth;
 
             if (isActive) {
-                graphics.fill(tabX, layout.editorArea.y,
-                        tabX + tabWidth, layout.editorArea.y + GuiLayout.TAB_HEIGHT,
-                        theme.getEditorBackground());
-                graphics.fill(tabX, layout.editorArea.y,
-                        tabX + tabWidth, layout.editorArea.y + 2,
-                        theme.getPrimaryAccent());
+                graphics.fill(rect.x, rect.y, rect.right(), rect.bottom(), theme.getEditorBackground());
+                graphics.fill(rect.x, rect.y, rect.right(), rect.y + 2, theme.getPrimaryAccent());
             } else if (isHovered) {
-                graphics.fill(tabX, layout.editorArea.y,
-                        tabX + tabWidth, layout.editorArea.y + GuiLayout.TAB_HEIGHT,
-                        theme.getHover());
+                graphics.fill(rect.x, rect.y, rect.right(), rect.bottom(), theme.getHover());
             }
 
             int tabColor = isActive ? theme.getPrimaryText()
                     : (isHovered ? theme.getSecondaryText() : theme.getMutedText());
 
-            String displayName = (context.isTabDirty(i) ? "• " : "") + tabName;
-            String renderText = displayName;
-            if (mc.font.width(displayName) > maxTabWidth - tabPadding - 20) {
-                renderText = mc.font.plainSubstrByWidth(displayName, maxTabWidth - tabPadding - 25) + "...";
-            }
-
-            graphics.drawString(mc.font, renderText, tabX + 10, layout.editorArea.y + 8, tabColor, false);
+            String renderText = kasperstudios.khgui.core.TabBarLayout
+                    .ellipsize(mc.font, rect.label(), rect.textSpace());
+            graphics.drawString(mc.font, renderText,
+                    rect.x + kasperstudios.khgui.core.TabBarLayout.TEXT_LEFT_PADDING,
+                    rect.y + (rect.height - 8) / 2, tabColor, false);
 
             if (isActive || isHovered) {
-                int closeX = tabX + tabWidth - 20;
-                int closeY = layout.editorArea.y + 8;
-                boolean closeHovered = mouseX >= closeX - 4 && mouseX < closeX + 12 &&
-                        mouseY >= closeY - 2 && mouseY < closeY + 12 && mouseX < layout.editorArea.x + availableWidth;
+                int closeX = rect.closeX();
+                int closeY = rect.closeY(mc.font);
+                boolean closeHovered = rect.isCloseHit(mouseX, mouseY, mc.font);
                 int closeColor = closeHovered ? theme.getPrimaryText() : theme.getMutedText();
-                
+
                 var closeIcon = theme.getCloseTabIcon();
                 if (closeIcon != null) {
                     RenderSystem.setShader(net.minecraft.client.renderer.GameRenderer::getPositionTexShader);
                     RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
-                    graphics.blit(closeIcon, closeX, closeY, 12, 12, 0, 0, 16, 16, 16, 16);
+                    graphics.blit(closeIcon, closeX, closeY,
+                            kasperstudios.khgui.core.TabBarLayout.CLOSE_ICON_SIZE,
+                            kasperstudios.khgui.core.TabBarLayout.CLOSE_ICON_SIZE,
+                            0, 0, 16, 16, 16, 16);
                 } else {
                     String symbol = theme.getCloseTabSymbol();
-                    if (symbol == null || symbol.isEmpty()) symbol = "x";
+                    if (symbol == null || symbol.isEmpty())
+                        symbol = "x";
                     graphics.drawString(mc.font, symbol, closeX, closeY, closeColor, false);
                 }
             }
-
-            tabX += tabWidth + 2;
         }
 
         RenderSystem.disableScissor();
+
+        renderTabScrollIndicator(graphics, theme, rects, availableWidth);
     }
 
-    @Override
+    /** Horizontal room the tab strip may occupy - toolbar buttons live on the right. */
+    private int getTabStripWidth() {
+        return Math.max(0, layout.editorArea.w - 10 - 4 - toolbarManager.getButtons().size() * 26);
+    }
+
+    /** Single geometry shared by rendering, hit-testing and scrolling. */
+    private List<kasperstudios.khgui.core.TabBarLayout.TabRect> tabRects() {
+        if (context == null || context.getOpenTabs() == null)
+            return java.util.Collections.emptyList();
+        return kasperstudios.khgui.core.TabBarLayout.compute(minecraft.font, context.getOpenTabs(),
+                context::isTabDirty, layout.editorArea.x + 10 - tabScrollX, layout.editorArea.y,
+                GuiLayout.TAB_HEIGHT, getTabStripWidth());
+    }
+
+    /** Thin scrollbar shown only while the strip actually overflows. */
+    private void renderTabScrollIndicator(net.minecraft.client.gui.GuiGraphics graphics,
+            kasperstudios.khgui.api.ITheme theme,
+            List<kasperstudios.khgui.core.TabBarLayout.TabRect> rects, int availableWidth) {
+        if (rects.isEmpty())
+            return;
+        int lastRight = rects.get(rects.size() - 1).right();
+        if (lastRight <= layout.editorArea.x + availableWidth && tabScrollX == 0)
+            return;
+
+        int maxScroll = kasperstudios.khgui.core.TabBarLayout
+                .maxScroll(minecraft.font, context.getOpenTabs(), context::isTabDirty, availableWidth);
+        if (maxScroll <= 0)
+            return;
+        int total = maxScroll + availableWidth;
+
+        int trackX = layout.editorArea.x + 4;
+        int trackW = Math.max(8, availableWidth - 8);
+        int trackY = layout.editorArea.y + GuiLayout.TAB_HEIGHT - 2;
+
+        int thumbW = Math.max(16, trackW * availableWidth / Math.max(1, total));
+        int thumbX = trackX + (trackW - thumbW) * Math.min(tabScrollX, maxScroll) / maxScroll;
+
+        graphics.fill(trackX, trackY, trackX + trackW, trackY + 2, theme.getHover());
+        graphics.fill(thumbX, trackY, thumbX + thumbW, trackY + 2, theme.getPrimaryAccent());
+    }
+
+    /** Closes a tab without ever writing the current buffer into a foreign tab. */
+    private void closeTabAt(int index) {
+        if (context == null)
+            return;
+        int active = lastTabIndex >= 0 ? lastTabIndex : context.getActiveTabIndex();
+        context.updateContent(active, document.getText());
+        int before = context.getOpenTabs().size();
+        context.closeTab(index);
+        if (context.getOpenTabs().size() == before)
+            return; // refused (unsaved changes) - keep buffer untouched
+        syncFromContext();
+    }
+
+    /** Pulls the active tab and its content from the context into the editor buffer. */
+    private void syncFromContext() {
+        if (context == null)
+            return;
+        String content = context.getContent();
+        document.setText(content != null ? content : "");
+        lastTabIndex = context.getActiveTabIndex();
+        lastContent = content != null ? content : "";
+        List<String> tabs = context.getOpenTabs();
+        lastFile = (tabs != null && lastTabIndex >= 0 && lastTabIndex < tabs.size()) ? tabs.get(lastTabIndex) : null;
+        clampTabScroll();
+        codeRenderer.clampScroll();
+        codeRenderer.ensureCursorVisible();
+    }
+
+    /** Clamps the scroll offset and keeps the active tab inside the visible strip. */
+    private void clampTabScroll() {
+        if (context == null || context.getOpenTabs() == null)
+            return;
+        int available = getTabStripWidth();
+        int maxScroll = kasperstudios.khgui.core.TabBarLayout
+                .maxScroll(minecraft.font, context.getOpenTabs(), context::isTabDirty, available);
+        tabScrollX = Math.max(0, Math.min(maxScroll, tabScrollX));
+
+        int active = context.getActiveTabIndex();
+        if (available <= 0 || active < 0)
+            return;
+        var rects = tabRects();
+        if (active >= rects.size())
+            return;
+        var rect = rects.get(active);
+        int left = layout.editorArea.x;
+        int right = left + available;
+        if (rect.x < left) {
+            tabScrollX = Math.max(0, tabScrollX - (left - rect.x));
+        } else if (rect.right() > right) {
+            tabScrollX = Math.min(maxScroll, tabScrollX + (rect.right() - right));
+        }
+    }
+
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
         hoverTooltip.hide();
         var activePanel = panelManager.getActivePanel();
@@ -740,33 +816,7 @@ public class CodeEditorScreen extends net.minecraft.client.gui.screens.Screen {
         }
 
         if (keyCode == 32 && (modifiers & 2) != 0) {
-            if (context != null && context.getCompletionProvider() != null) {
-                int safeLine = Math.max(0, Math.min(document.getLines().size() - 1, document.cursorLine));
-                String currentLine = document.getLines().get(safeLine);
-                String prefix = getWordAtCursor(currentLine, document.cursorColumn);
-                var items = context.getCompletionProvider().getCompletions(currentLine, document.cursorColumn, prefix);
-                if (!items.isEmpty()) {
-                    var theme = ThemeManager.getCurrentTheme();
-                    int gutterWidth = theme.getGutterWidth();
-                    int lineNumberWidth = theme.getLineNumberWidth();
-                    int codeStartX = layout.editorArea.x + gutterWidth + lineNumberWidth + theme.getCodeLeftPadding();
-                    
-                    int safeCol = Math.max(0, Math.min(currentLine.length(), document.cursorColumn));
-                    int textWidthBeforeCursor = minecraft.font.width(currentLine.substring(0, safeCol));
-                    int cursorX = codeStartX + textWidthBeforeCursor - codeRenderer.scrollX;
-                    int cursorY = layout.editorArea.y + GuiLayout.TAB_HEIGHT +
-                            (document.cursorLine * codeRenderer.lineHeight) - codeRenderer.scrollY;
-                    
-                    int popupW = 260;
-                    int popupH = Math.min(180, items.size() * 20 + 10);
-                    int targetX = Math.max(layout.editorArea.x, Math.min(this.width - popupW - 10, cursorX));
-                    int targetY = cursorY + codeRenderer.lineHeight;
-                    if (targetY + popupH > this.height - GuiLayout.STATUS_BAR_HEIGHT) {
-                        targetY = Math.max(layout.editorArea.y + GuiLayout.TAB_HEIGHT, cursorY - popupH);
-                    }
-                    completionPopup.show(items, targetX, targetY);
-                }
-            }
+            showCompletionPopup();
             return true;
         }
 
@@ -776,6 +826,68 @@ public class CodeEditorScreen extends net.minecraft.client.gui.screens.Screen {
         }
 
         return super.keyPressed(keyCode, scanCode, modifiers);
+    }
+
+    /**
+     * Pops the completion list at the caret. Shared by the explicit Ctrl+Space shortcut and the
+     * as-you-type trigger so both paths compute the anchor identically.
+     */
+    private void showCompletionPopup() {
+        if (context == null || context.getCompletionProvider() == null) return;
+        if (document.getLines().isEmpty()) return;
+        int safeLine = Math.max(0, Math.min(document.getLines().size() - 1, document.cursorLine));
+        String currentLine = document.getLines().get(safeLine);
+        String prefix = getWordAtCursor(currentLine, document.cursorColumn);
+        var items = context.getCompletionProvider().getCompletions(currentLine, document.cursorColumn, prefix);
+        if (items.isEmpty()) {
+            completionPopup.hide();
+            return;
+        }
+        var theme = ThemeManager.getCurrentTheme();
+        int gutterWidth = theme.getGutterWidth();
+        int lineNumberWidth = theme.getLineNumberWidth();
+        int codeStartX = layout.editorArea.x + gutterWidth + lineNumberWidth + theme.getCodeLeftPadding();
+
+        int safeCol = Math.max(0, Math.min(currentLine.length(), document.cursorColumn));
+        int textWidthBeforeCursor = minecraft.font.width(currentLine.substring(0, safeCol));
+        int cursorX = codeStartX + textWidthBeforeCursor - codeRenderer.scrollX;
+        int cursorY = layout.editorArea.y + GuiLayout.TAB_HEIGHT +
+                (document.cursorLine * codeRenderer.lineHeight) - codeRenderer.scrollY;
+
+        int popupW = 260;
+        int popupH = Math.min(180, items.size() * 20 + 10);
+        int targetX = Math.max(layout.editorArea.x, Math.min(this.width - popupW - 10, cursorX));
+        int targetY = cursorY + codeRenderer.lineHeight;
+        if (targetY + popupH > this.height - GuiLayout.STATUS_BAR_HEIGHT) {
+            targetY = Math.max(layout.editorArea.y + GuiLayout.TAB_HEIGHT, cursorY - popupH);
+        }
+        completionPopup.show(items, targetX, targetY);
+    }
+
+    /**
+     * Auto-triggers completion while typing. Opens on identifier characters once at least two have
+     * been typed, and immediately after a dot (member access) so {@code player.} lists members.
+     * Previously completion was reachable only through Ctrl+Space.
+     */
+    private void maybeAutoComplete(char typed) {
+        if (context == null || context.getCompletionProvider() == null) return;
+        if (document.getLines().isEmpty()) return;
+        boolean isDot = typed == '.';
+        boolean isIdent = Character.isLetterOrDigit(typed) || typed == '_';
+        if (!isDot && !isIdent) {
+            if (completionPopup.isVisible()) completionPopup.hide();
+            return;
+        }
+        int safeLine = Math.max(0, Math.min(document.getLines().size() - 1, document.cursorLine));
+        String currentLine = document.getLines().get(safeLine);
+        if (!isDot) {
+            String word = getWordAtCursor(currentLine, document.cursorColumn);
+            if (word.length() < 2) {
+                if (completionPopup.isVisible()) completionPopup.hide();
+                return;
+            }
+        }
+        showCompletionPopup();
     }
 
     @Override
@@ -804,6 +916,7 @@ public class CodeEditorScreen extends net.minecraft.client.gui.screens.Screen {
 
         if (inputHandler.handleCharTyped(character, modifiers)) {
             codeRenderer.ensureCursorVisible();
+            maybeAutoComplete(character);
             return true;
         }
         return super.charTyped(character, modifiers);
@@ -961,40 +1074,18 @@ public class CodeEditorScreen extends net.minecraft.client.gui.screens.Screen {
                 return true;
             }
 
-            if (context != null && !context.getOpenTabs().isEmpty() &&
-                    mouseY >= layout.editorArea.y && mouseY < layout.editorArea.y + GuiLayout.TAB_HEIGHT) {
-
-                int availableWidth = layout.editorArea.w - 10 - toolbarManager.getButtons().size() * 24;
-                if (mouseX >= layout.editorArea.x && mouseX < layout.editorArea.x + availableWidth) {
-                    int tabX = layout.editorArea.x + 10 - tabScrollX;
-                    int minTabWidth = 20;
-                    int maxTabWidth = 200;
-                    int tabPadding = 12;
-
-                    for (int i = 0; i < context.getOpenTabs().size(); i++) {
-                        String tabName = context.getOpenTabs().get(i);
-                        int textWidth = minecraft.font.width(tabName);
-                        int tabWidth = Math.max(minTabWidth, Math.min(maxTabWidth, textWidth + tabPadding + 20));
-
-                        if (mouseX >= tabX && mouseX < tabX + tabWidth) {
-                            int closeX = tabX + tabWidth - 20;
-                            int closeY = layout.editorArea.y + 8;
-                            if (mouseX >= closeX - 4 && mouseX < closeX + 12 &&
-                                    mouseY >= closeY - 2 && mouseY < closeY + 12) {
-                                context.updateContent(document.getText());
-                                context.closeTab(i);
-                                document.setText(context.getContent());
-                                lastTabIndex = context.getActiveTabIndex();
-                                lastContent = context.getContent();
-                                List<String> tabs = context.getOpenTabs();
-                                lastFile = (tabs != null && lastTabIndex >= 0 && lastTabIndex < tabs.size()) ? tabs.get(lastTabIndex) : null;
-                            } else {
-                                handleTabSwitch(i);
-                            }
-                            return true;
-                        }
-                        tabX += tabWidth + 2;
+            // Check tabs - geometry comes from TabBarLayout so hitboxes match what is painted
+            if (context != null && context.getOpenTabs() != null && !context.getOpenTabs().isEmpty()
+                    && mouseX < layout.editorArea.x + getTabStripWidth()) {
+                for (kasperstudios.khgui.core.TabBarLayout.TabRect rect : tabRects()) {
+                    if (!rect.contains(mouseX, mouseY))
+                        continue;
+                    if (rect.isCloseHit(mouseX, mouseY, minecraft.font)) {
+                        closeTabAt(rect.index);
+                    } else {
+                        handleTabSwitch(rect.index);
                     }
+                    return true;
                 }
             }
 
@@ -1267,19 +1358,17 @@ public class CodeEditorScreen extends net.minecraft.client.gui.screens.Screen {
             var active = panelManager.getActivePanel();
             if (active.isPresent()) return active.get().mouseScrolled(mouseX, mouseY, scrollX, scrollY, layout.sidebar.x, layout.sidebar.y + 26, layout.sidebar.w, layout.sidebar.h - 26);
         }
-        if (context != null && !context.getOpenTabs().isEmpty() &&
-                mouseY >= layout.editorArea.y && mouseY < layout.editorArea.y + GuiLayout.TAB_HEIGHT) {
-            int availableWidth = layout.editorArea.w - 10 - toolbarManager.getButtons().size() * 24;
-            if (mouseX >= layout.editorArea.x && mouseX < layout.editorArea.x + availableWidth) {
-                int totalTabsWidth = 0;
-                for (String tabName : context.getOpenTabs()) {
-                    totalTabsWidth += Math.max(20, Math.min(200, minecraft.font.width(tabName) + 32)) + 2;
-                }
-                int maxScroll = Math.max(0, totalTabsWidth - availableWidth + 10);
+        if (context != null && context.getOpenTabs() != null && !context.getOpenTabs().isEmpty()
+                && mouseY >= layout.editorArea.y && mouseY < layout.editorArea.y + GuiLayout.TAB_HEIGHT
+                && mouseX >= layout.editorArea.x && mouseX < layout.editorArea.x + getTabStripWidth()) {
+            int maxScroll = kasperstudios.khgui.core.TabBarLayout
+                    .maxScroll(minecraft.font, context.getOpenTabs(), context::isTabDirty, getTabStripWidth());
+            if (maxScroll > 0) {
                 tabScrollX = Math.max(0, Math.min(maxScroll, tabScrollX - (int) (scrollY * 30)));
                 return true;
             }
         }
+
         if (layout.editorArea.contains(mouseX, mouseY) && mouseY >= layout.editorArea.y + GuiLayout.TAB_HEIGHT) {
             if (Screen.hasShiftDown() || scrollX != 0) {
                 codeRenderer.scrollX = Math.max(0, Math.min(codeRenderer.getMaxScrollX(), 

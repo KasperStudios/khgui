@@ -1,5 +1,18 @@
 # KHGui Changelog
 
+## v1.0.11 - Editor Tab Bar Rework
+
+### Fixed
+- **Close `x` no longer lands on the filename**: tab geometry (width, label ellipsis, close glyph, close hitbox) is now computed once in the new `core/TabBarLayout` and shared by rendering, hit-testing, scrolling and clamping. Both `fabric` and `neoforge` `CodeEditorScreen` drop their local `textWidth + tabPadding + 20` math, which is what made rendering and clicking drift apart from the 5th tab onward.
+- **Tab strip overflow**: the strip reserves real toolbar width, shrinks tabs down to `MIN_TAB_WIDTH` (64px) and then scrolls horizontally via `TabBarLayout.maxScroll` (mouse wheel over the tab bar). A slim accent scrollbar appears only while overflowing, and the strip is scissored so tabs never paint over toolbar buttons.
+- **Click on `x` now closes the tab**: `TabRect.isCloseHit()` gives a 16px hitbox around the 12px glyph; previously the click fell through to `handleTabSwitch`.
+- **Buffer never written into the wrong tab**: `handleTabSwitch`/`closeTabAt` persist `document.getText()` into `lastTabIndex` (the tab the buffer belongs to), and a refused close leaves the buffer untouched.
+- **Single sync path**: tab switch, explorer click, tick-detected external change and close all funnel through `syncFromContext()`, so `lastTabIndex` / `lastFile` / `lastContent` / scroll can no longer go stale and bleed one file's text into another.
+- **Active tab preserved after close**: closing a tab left of the active one decrements the index instead of jumping to a neighbouring file.
+
+### Added
+- `core/TabBarLayout` — `compute()`, `totalWidth()`, `maxScroll()`, `ellipsize()` and the `TabRect` geometry record. Any future tab UI (NeoForge screens, other mods) can reuse it instead of re-deriving widths.
+
 ## v1.0.0 - Initial Release (2026-02-24)
 
 ### 🎨 Полностью кастомизируемая система тем
