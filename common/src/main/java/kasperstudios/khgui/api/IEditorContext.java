@@ -271,13 +271,13 @@ public interface IEditorContext {
     }
 
     /**
-     * Debugger: step into the next call (F11 in the editor).
+     * Debugger: step into the next call (F7 in the editor).
      */
     default void debugStepInto() {
     }
 
     /**
-     * Debugger: step out of the current function (Shift+F11 in the editor).
+     * Debugger: step out of the current function (Shift+F7 in the editor).
      */
     default void debugStepOut() {
     }

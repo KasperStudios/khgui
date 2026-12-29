@@ -820,7 +820,7 @@ public class CodeEditorScreen extends net.minecraft.client.gui.screens.Screen {
             return true;
         }
 
-        // Debugger keys: F9 toggle breakpoint, F10 step over, F11 step into, Shift+F11 step out
+        // Debugger keys: F9 toggle breakpoint, F10 step over, F7 step into, Shift+F7 step out (F11 is Minecraft fullscreen)
         if (context != null) {
             if (keyCode == GLFW.GLFW_KEY_F9) {
                 context.toggleBreakpoint(document.cursorLine + 1);
@@ -830,7 +830,7 @@ public class CodeEditorScreen extends net.minecraft.client.gui.screens.Screen {
                 context.debugStepOver();
                 return true;
             }
-            if (keyCode == GLFW.GLFW_KEY_F11) {
+            if (keyCode == GLFW.GLFW_KEY_F7) {
                 if ((modifiers & GLFW.GLFW_MOD_SHIFT) != 0) {
                     context.debugStepOut();
                 } else {
