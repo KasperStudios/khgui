@@ -257,4 +257,28 @@ public interface IEditorContext {
     default boolean shouldRefreshLayout() {
         return false;
     }
+
+    /**
+     * Toggle a debugger breakpoint on the given 1-indexed line (F9 in the editor).
+     */
+    default void toggleBreakpoint(int line) {
+    }
+
+    /**
+     * Debugger: step over the current statement (F10 in the editor).
+     */
+    default void debugStepOver() {
+    }
+
+    /**
+     * Debugger: step into the next call (F11 in the editor).
+     */
+    default void debugStepInto() {
+    }
+
+    /**
+     * Debugger: step out of the current function (Shift+F11 in the editor).
+     */
+    default void debugStepOut() {
+    }
 }

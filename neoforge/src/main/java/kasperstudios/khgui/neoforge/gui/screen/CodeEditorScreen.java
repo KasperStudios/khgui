@@ -791,12 +791,33 @@ public class CodeEditorScreen extends net.minecraft.client.gui.screens.Screen {
             return true;
         }
 
-        boolean isGraveKey = (keyCode == GLFW.GLFW_KEY_GRAVE_ACCENT || keyCode == 161 || keyCode == 162 || keyCode == 167 || keyCode == 192);
+        boolean isGraveKey = (keyCode == GLFW.GLFW_KEY_GRAVE_ACCENT || keyCode == GLFW.GLFW_KEY_BACKSLASH
+                || keyCode == 161 || keyCode == 162 || keyCode == 167 || keyCode == 192);
         if (isGraveKey && (modifiers & GLFW.GLFW_MOD_CONTROL) != 0) {
             layout.toggleConsole();
             consolePanel.setFocused(layout.isConsoleVisible());
             recalculateLayout();
             return true;
+        }
+
+        // Debugger keys: F9 toggle breakpoint, F10 step over, F11 step into, Shift+F11 step out
+        if (context != null) {
+            if (keyCode == GLFW.GLFW_KEY_F9) {
+                context.toggleBreakpoint(document.cursorLine + 1);
+                return true;
+            }
+            if (keyCode == GLFW.GLFW_KEY_F10) {
+                context.debugStepOver();
+                return true;
+            }
+            if (keyCode == GLFW.GLFW_KEY_F11) {
+                if ((modifiers & GLFW.GLFW_MOD_SHIFT) != 0) {
+                    context.debugStepOut();
+                } else {
+                    context.debugStepInto();
+                }
+                return true;
+            }
         }
 
         if (completionPopup.isVisible()) {
