@@ -1,5 +1,19 @@
 # KHGui Changelog
 
+## v1.0.13 - Debug step keys follow Minecraft bindings
+
+### Fixed
+- **Debug step into/out moved to `F7` / `Shift+F7`** — Minecraft consumes `F11` for its own fullscreen toggle before screens see it, so `F11`/`Shift+F11` could never reach the editor. `F9` (breakpoint) and `F10` (step over) stay unchanged.
+
+## v1.0.12 - As-you-type completion & debugger API
+
+### Added
+- **As-you-type completion** — the completion popup opens after 2 identifier characters or immediately after `.`; `Ctrl+Space` still opens it manually.
+- **Debugger API on `IEditorContext`** — `toggleBreakpoint(int line)`, `debugStepOver()`, `debugStepInto()`, `debugStepOut()` default methods so host editors can wire breakpoints and stepping.
+- **In-editor debug keys** — `F9` toggles a breakpoint on the cursor line; `F10` steps over (step into/out use `F7`/`Shift+F7` since v1.0.13).
+- **`Ctrl+\` console alias** — console/terminal toggles with either ``Ctrl + ` `` or `Ctrl + \`.
+
+
 ## v1.0.11 - Editor Tab Bar Rework
 
 ### Fixed
